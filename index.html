@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scam Checker</title>
+<style>
+  body { margin: 0; background: #f5f7f8; color: #17212b; font-family: "Segoe UI", sans-serif; line-height: 1.55; }
+  main { max-width: 720px; margin: 0 auto; padding: 48px 20px; }
+  h1 { font-family: Georgia, serif; font-size: 2.2rem; margin: 0 0 10px; }
+  p.lead { color: #5b6875; margin: 0 0 28px; }
+  textarea { width: 100%; min-height: 150px; padding: 14px; font: inherit; border: 1.5px solid #d9e0e5; border-radius: 6px; box-sizing: border-box; }
+  button { font: inherit; font-weight: 600; padding: 12px 26px; border: 0; border-radius: 6px; background: #0b5c6b; color: #fff; cursor: pointer; margin-top: 14px; }
+  button.small { padding: 6px 14px; font-size: .85rem; margin-top: 0; background: transparent; color: #b3261e; border: 1.5px solid #d9e0e5; }
+  button.report { background: transparent; color: #b3261e; border: 1.5px solid #b3261e; margin-top: 8px; }
+  button:disabled { opacity: .6; cursor: default; }
+  #result { display: none; margin-top: 32px; background: #fff; border: 1px solid #d9e0e5; border-left: 8px solid #999; border-radius: 6px; padding: 24px; }
+  #result.safe { border-left-color: #1f7a4d; }
+  #result.warn { border-left-color: #a35f00; }
+  #result.danger { border-left-color: #b3261e; }
+  #verdict { font-family: Georgia, serif; font-size: 1.8rem; margin: 0; }
+  .bar { height: 10px; background: #d9e0e5; border-radius: 5px; overflow: hidden; margin: 12px 0 20px; }
+  .bar span { display: block; height: 100%; width: 0; background: #17212b; }
+  li { margin-bottom: 6px; }
+  #reportMsg { color: #1f7a4d; margin-left: 10px; }
+
+  .history-head { display: flex; justify-content: space-between; align-items: center; margin-top: 48px; }
+  .history-head h2 { font-family: Georgia, serif; font-size: 1.4rem; margin: 0; }
+  #history { margin-top: 12px; }
+  .item { display: flex; gap: 12px; align-items: baseline; background: #fff; border: 1px solid #d9e0e5; border-left: 6px solid #999; border-radius: 6px; padding: 10px 14px; margin-bottom: 8px; }
+  .item.safe { border-left-color: #1f7a4d; }
+  .item.warn { border-left-color: #a35f00; }
+  .item.danger { border-left-color: #b3261e; }
+  .item .text { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .item .tag { font-weight: 600; white-space: nowrap; }
+  .item .time { color: #5b6875; font-size: .85rem; white-space: nowrap; }
+  .empty { color: #5b6875; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Check it before you click it</h1>
+  <p class="lead">Paste a link, SMS, email or app download link. We look for the warning signs scammers leave behind.</p>
+
+  <textarea id="input" placeholder="Paste here..."></textarea>
+  <button id="check">Check this</button>
+
+  <section id="result">
+    <p id="verdict"></p>
+    <p id="meta"></p>
+    <div class="bar"><span id="fill"></span></div>
+    <strong>Why we think so:</strong>
+    <ul id="flags"></ul>
+    <button class="report" id="report">Report this as a scam</button>
+    <span id="reportMsg"></span>
+  </section>
+
+  <div class="history-head">
+    <h2>Recent checks</h2>
+    <button class="small" id="clear">Clear history</button>
+  </div>
+  <div id="history"></div>
+</main>
+
+<script>
+const input = document.getElementById("input");
+const button = document.getElementById("check");
+const box = document.getElementById("result");
+const reportButton = document.getElementById("report");
+const reportMsg = document.getElementById("reportMsg");
+
+let lastContent = "";
+let lastVerdict = "";
+
+// History is kept inside this browser only (nobody else can see it)
+const HISTORY_KEY = "scamCheckerHistory";
+
+function readHistory() {
+  try {
+    return JSON.parse(localStorage.getItem(HISTORY_KEY)) || [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function addToHistory(entry) {
+  const rows = readHistory();
+  rows.unshift(entry);                       // newest first
+  localStorage.setItem(HISTORY_KEY, JSON.stringify(rows.slice(0, 20)));
+}
+
+function colourFor(verdict) {
+  if (verdict === "Dangerous") return "danger";
+  if (verdict === "Suspicious") return "warn";
+  return "safe";
+}
+
+function loadHistory() {
+  const rows = readHistory();
+  const area = document.getElementById("history");
+  area.innerHTML = "";
+
+  if (rows.length === 0) {
+    const p = document.createElement("p");
+    p.className = "empty";
+    p.textContent = "Nothing checked yet. Your checks appear here, only on this device.";
+    area.appendChild(p);
+    return;
+  }
+
+  for (const row of rows) {
+    const div = document.createElement("div");
+    div.className = "item " + colourFor(row.verdict);
+
+    const tag = document.createElement("span");
+    tag.className = "tag";
+    tag.textContent = row.verdict + " (" + row.score + ")";
+
+    const text = document.createElement("span");
+    text.className = "text";
+    text.textContent = row.content;
+
+    const time = document.createElement("span");
+    time.className = "time";
+    time.textContent = row.time;
+
+    div.appendChild(tag);
+    div.appendChild(text);
+    div.appendChild(time);
+    area.appendChild(div);
+  }
+}
+
+button.onclick = async function () {
+  const content = input.value.trim();
+  if (content === "") { alert("Please paste something first."); return; }
+
+  button.textContent = "Checking...";
+  const response = await fetch("/analyze", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ content: content })
+  });
+  const r = await response.json();
+  button.textContent = "Check this";
+
+  lastContent = content;
+  lastVerdict = r.verdict;
+  reportButton.disabled = false;
+  reportMsg.textContent = "";
+
+  box.className = colourFor(r.verdict);
+  box.style.display = "block";
+  document.getElementById("verdict").textContent = r.verdict;
+  document.getElementById("meta").textContent = "Risk score: " + r.score + " / 100 (detected as " + r.type + ")";
+  document.getElementById("fill").style.width = r.score + "%";
+
+  const list = document.getElementById("flags");
+  list.innerHTML = "";
+  if (r.flags.length === 0) r.flags = ["No common warning signs found. Stay careful anyway."];
+  for (const text of r.flags) {
+    const li = document.createElement("li");
+    li.textContent = text;
+    list.appendChild(li);
+  }
+
+  // save to this browser's own history
+  addToHistory({
+    content: content.slice(0, 100),
+    verdict: r.verdict,
+    score: r.score,
+    time: new Date().toLocaleString()
+  });
+  loadHistory();
+};
+
+reportButton.onclick = async function () {
+  await fetch("/report", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ content: lastContent, verdict: lastVerdict })
+  });
+  reportButton.disabled = true;
+  reportMsg.textContent = "Thank you. Your report was saved.";
+};
+
+document.getElementById("clear").onclick = function () {
+  if (confirm("Delete all saved checks from this device?")) {
+    localStorage.removeItem(HISTORY_KEY);
+    loadHistory();
+  }
+};
+
+loadHistory();
+</script>
+</body>
+</html>
